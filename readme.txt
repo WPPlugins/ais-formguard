@@ -2,9 +2,9 @@
 Contributors: aistreamjp
 Tags: contact form 7, spam, anti-spam, honeypot, bot
 Requires at least: 7.1
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -112,6 +112,10 @@ See the "Privacy" section below.
 
 The plugin's settings, scheduled tasks, and database tables are deleted.
 
+= When does a paid plan start? =
+
+The one-year usage period starts when you first turn on sales-email detection with the API key on your site. Please start within one year of purchase. A key that is not started by then can no longer be used. If the key was issued with a fixed start date, detection is available from that date.
+
 == Screenshots ==
 
 1. Setup wizard: environment check.
@@ -137,9 +141,9 @@ AI judgement uses Amazon Bedrock (AWS Tokyo region); see External services.
 
 == External services ==
 
-This plugin can optionally connect to the AIS FormGuard judgement service, operated by AIStream Corporation (https://www.aistream.co.jp/), to check whether an enquiry looks like a sales or solicitation email. **This feature is off by default.** The plugin connects only after a site administrator enters an API key and turns on "Use sales-email detection".
+This plugin can optionally connect to the AIS FormGuard judgement service, operated by AI Stream Co. Ltd. (https://www.aistream.co.jp/), to check whether an enquiry looks like a sales or solicitation email. **This feature is off by default.** The plugin connects only after a site administrator enters an API key and turns on "Use sales-email detection".
 
-* Service endpoint: `https://vtrsplxud8.execute-api.ap-northeast-1.amazonaws.com/prod` (operated by AIStream Corporation on Amazon Web Services, Tokyo region).
+* Service endpoint: `https://vtrsplxud8.execute-api.ap-northeast-1.amazonaws.com/prod` (operated by AI Stream Co. Ltd. on Amazon Web Services, Tokyo region).
 * When a Contact Form 7 form is submitted, the plugin sends the site URL, form ID, the visitor's IP address with the last part masked, simple submission signals (such as time to submit and message length), and the submitted field values with email addresses and phone numbers replaced by placeholders. The message text may be processed by Amazon Bedrock (AWS, Tokyo region) for AI judgement. The message text is not stored on the server.
 * When the integration is turned on, and when the settings screen is opened or saved (and at most once per hour during submissions), the plugin sends the site URL, plugin version and WordPress version to check the plan and bind the API key to the site.
 * The API key is sent in an HTTP header with every request.
@@ -148,13 +152,17 @@ This plugin can optionally connect to the AIS FormGuard judgement service, opera
 Nothing is sent unless the optional integration is turned on. WordPress user accounts and passwords are never sent.
 
 * AIS FormGuard Terms of Use: https://www.aistream.co.jp/ais-form-guard-tou/
-* AIStream Corporation Privacy Policy: https://www.aistream.co.jp/privacy-policy/
+* AI Stream Co. Ltd. Privacy Policy: https://www.aistream.co.jp/privacy-policy/
 * AWS: https://aws.amazon.com/service-terms/ , https://aws.amazon.com/privacy/
 * Stripe: https://stripe.com/legal/ssa , https://stripe.com/privacy
 
 This plugin does not contact Cloudflare. Cloudflare Turnstile, if used, is configured in Contact Form 7.
 
 == Changelog ==
+
+= 1.0.2 =
+* Updated author and company information.
+* The paid-plan screen explains why an API key cannot be used.
 
 = 1.0.1 =
 * Removed the redirect after activation.
@@ -168,6 +176,9 @@ This plugin does not contact Cloudflare. Cloudflare Turnstile, if used, is confi
 * Optional sales-email detection with an external service (off by default). Messages judged to be sales solicitations are tagged, not blocked.
 
 == Upgrade Notice ==
+
+= 1.0.2 =
+Updated author and company information. The paid-plan screen explains why an API key cannot be used.
 
 = 1.0.1 =
 No longer redirects to the settings screen after activation. Fixes a duplicate purchase button on the paid plan tab.

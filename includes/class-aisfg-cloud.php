@@ -31,6 +31,122 @@ class AISFG_Cloud {
 	/** キーが別ドメインに固定済みのとき。 */
 	const DOMAIN_IN_USE_NOTICE = 'このキーは他のサイト（ドメイン）で使われています。';
 
+	/**
+	 * Message for a key that cannot be used, by server error code.
+	 *
+	 * @param string $code Error code.
+	 * @return string
+	 */
+	public static function key_error_notice( $code ) {
+		if ( 'invalid_api_key' === $code ) {
+			return __( 'この API キーは見つかりません。営業メール判定を OFF にしました。現在は無料版と同じローカル防御で動作しています。', 'ais-formguard' );
+		}
+		if ( 'domain_mismatch' === $code ) {
+			return self::DOMAIN_IN_USE_NOTICE;
+		}
+		return self::KEY_ERROR_NOTICE;
+	}
+
+	/**
+	 * Reasons that must not turn the integration off. The key is saved and waiting.
+	 *
+	 * @param string $reason Ticket reason.
+	 * @return bool
+	 */
+	public static function reason_keeps_cloud_on( $reason ) {
+		return in_array( (string) $reason, array( 'not_started', 'unactivated' ), true );
+	}
+
+	/**
+	 * Extra sentence for a ticket reason. Empty when the state label is enough.
+	 *
+	 * @param array $ticket Ticket payload.
+	 * @return string
+	 */
+	public static function ticket_notice( array $ticket ) {
+		$reason = isset( $ticket['reason'] ) ? (string) $ticket['reason'] : '';
+		if ( 'not_started' === $reason ) {
+			$from = isset( $ticket['available_from'] ) ? (int) $ticket['available_from'] : 0;
+			if ( $from <= 0 && isset( $ticket['period_start'] ) ) {
+				$from = (int) $ticket['period_start'];
+			}
+			$date = self::format_jst_date( $from );
+			if ( '' === $date ) {
+				return __( '利用開始日より前のため、営業メール判定はまだ使えません。', 'ais-formguard' );
+			}
+			/* translators: %s: start date, for example 2026年12月01日. */
+			return sprintf( __( '%sから利用できます。', 'ais-formguard' ), $date );
+		}
+		if ( 'activation_expired' === $reason ) {
+			return __( '購入日から1年以内に利用開始されなかったため、このキーは使えません。', 'ais-formguard' );
+		}
+		if ( 'stopped' === $reason ) {
+			return __( 'このキーは停止されています。', 'ais-formguard' );
+		}
+		if ( 'expired' === $reason ) {
+			return __( '有効期限が過ぎています。', 'ais-formguard' );
+		}
+		if ( 'unactivated' === $reason ) {
+			$deadline = isset( $ticket['activation_deadline'] ) ? self::format_jst_date( (int) $ticket['activation_deadline'] ) : '';
+			if ( '' === $deadline ) {
+				return __( 'まだ利用開始されていません。購入日から1年以内に利用を開始してください。', 'ais-formguard' );
+			}
+			/* translators: %s: activation deadline, for example 2027年11月19日. */
+			return sprintf( __( 'まだ利用開始されていません。有効化期限は%sです。', 'ais-formguard' ), $deadline );
+		}
+		return '';
+	}
+
+	/**
+	 * Label for a ticket, preferring the detailed reason when the server sent one.
+	 *
+	 * @param array $ticket Ticket payload.
+	 * @return string
+	 */
+	public static function ticket_reason_label( array $ticket ) {
+		$reason = isset( $ticket['reason'] ) ? (string) $ticket['reason'] : '';
+		$labels = array(
+			'active'             => __( '有効', 'ais-formguard' ),
+			'exhausted'          => __( '回数切れ', 'ais-formguard' ),
+			'expired'            => __( '期限切れ', 'ais-formguard' ),
+			'not_started'        => __( '利用開始前', 'ais-formguard' ),
+			'activation_expired' => __( '有効化期限切れ', 'ais-formguard' ),
+			'unactivated'        => __( '未利用開始', 'ais-formguard' ),
+			'stopped'            => __( '停止', 'ais-formguard' ),
+			'unbound'            => __( '未有効化', 'ais-formguard' ),
+			'inactive'           => __( '無効／未購入', 'ais-formguard' ),
+		);
+		if ( '' !== $reason && isset( $labels[ $reason ] ) ) {
+			return $labels[ $reason ];
+		}
+		$state = isset( $ticket['state'] ) ? (string) $ticket['state'] : '';
+		return self::ticket_state_label( $state );
+	}
+
+	/**
+	 * Sentence for a known auto-off reason. Empty keeps the generic sentence
+	 * (missing or unknown reason, including a 1.0.1 server).
+	 *
+	 * @param string $reason Ticket reason.
+	 * @return string
+	 */
+	public static function auto_off_reason_text( $reason ) {
+		$reason = (string) $reason;
+		if ( '' === $reason || self::reason_keeps_cloud_on( $reason ) ) {
+			return '';
+		}
+		$ticket = array( 'reason' => $reason );
+		$notice = self::ticket_notice( $ticket );
+		if ( '' === $notice ) {
+			return '';
+		}
+		$label = self::ticket_reason_label( $ticket );
+		if ( '' === $label ) {
+			return $notice;
+		}
+		return $label . '。' . $notice;
+	}
+
 	/** 製品ページ（初回購入リンクの既定先）。 */
 	const PRODUCT_PAGE_URL = 'https://www.aistream.co.jp/ais-form-guard/';
 
@@ -631,8 +747,9 @@ class AISFG_Cloud {
 
 	/*
 	 * ---------- クラウド判定の一時停止（expired / inactive）----------
-	 * 状態はサーバーが判断する。ここでは、サーバーが返した状態（licenses の ticket.state、
-	 * evaluations の ai_status）だけを覚える。案内文の整理は多言語対応時に行う。
+	 * 状態はサーバーが判断する。not_started / unactivated は営業メール判定を OFF にしない。
+	 * それ以外の expired / inactive は自動 OFF する。理由が分かるときはその文を出し、
+	 * 理由が無い、または未知のときは汎用文のままにする。
 	 */
 
 	/**
@@ -685,9 +802,13 @@ class AISFG_Cloud {
 		if ( ! is_array( $cached ) || ! isset( $cached['ticket']['state'] ) || ! self::is_pause_state( $cached['ticket']['state'] ) ) {
 			return '';
 		}
+		$cached_reason = isset( $cached['ticket']['reason'] ) ? (string) $cached['ticket']['reason'] : '';
+		if ( self::reason_keeps_cloud_on( $cached_reason ) ) {
+			return '';
+		}
 		$state = (string) $cached['ticket']['state'];
 		self::mark_paused( $s, $state );
-		self::auto_disable( $s, $state );
+		self::auto_disable( $s, $state, $cached_reason );
 		return $state;
 	}
 
@@ -794,7 +915,8 @@ class AISFG_Cloud {
 	/**
 	 * If the cached ticket period has already ended, recheck licenses/current
 	 * (at most once per hour) before sending an evaluation. Auto-off only when
-	 * the fresh ticket is expired or inactive.
+	 * the fresh ticket is expired or inactive and the reason does not keep
+	 * the integration on.
 	 *
 	 * @param array $s Plugin settings.
 	 * @return bool True when sending must stop for this request.
@@ -835,10 +957,14 @@ class AISFG_Cloud {
 			return true;
 		}
 
-		$state = isset( $d['ticket']['state'] ) ? (string) $d['ticket']['state'] : '';
+		$state  = isset( $d['ticket']['state'] ) ? (string) $d['ticket']['state'] : '';
+		$reason = isset( $d['ticket']['reason'] ) ? (string) $d['ticket']['reason'] : '';
+		if ( self::reason_keeps_cloud_on( $reason ) ) {
+			return false;
+		}
 		if ( self::is_pause_state( $state ) ) {
 			self::mark_paused( $s, $state );
-			self::auto_disable( $s, $state );
+			self::auto_disable( $s, $state, $reason );
 			return true;
 		}
 
@@ -855,28 +981,69 @@ class AISFG_Cloud {
 
 	/**
 	 * Auto disable for expired/inactive only, and record aisfg_cloud_auto_off.
+	 * not_started / unactivated stay on.
 	 *
-	 * @param array  $s     Plugin settings.
-	 * @param string $state Ticket or ai_status (expired|inactive).
+	 * @param array  $s      Plugin settings.
+	 * @param string $state  Ticket or ai_status (expired|inactive).
+	 * @param string $reason Ticket reason when the server sent one.
 	 */
-	private static function auto_disable( array $s, $state ) {
-		if ( ! self::is_pause_state( $state ) ) {
+	private static function auto_disable( array $s, $state, $reason = '' ) {
+		if ( self::reason_keeps_cloud_on( $reason ) || ! self::is_pause_state( $state ) ) {
 			return;
+		}
+		$reason = (string) $reason;
+		$scope  = self::scope( $s );
+		$record = array(
+			'state' => (string) $state,
+			'scope' => $scope,
+			'at'    => time(),
+		);
+		if ( '' !== $reason ) {
+			$record['reason'] = $reason;
 		}
 		$current = AISFG_Settings::get();
 		if ( empty( $current['cloud_enabled'] ) ) {
+			self::note_auto_off_reason( $scope, $reason );
 			return;
 		}
 		self::force_disable();
-		update_option(
-			self::AUTO_OFF_OPTION,
-			array(
-				'state' => (string) $state,
-				'scope' => self::scope( $s ),
-				'at'    => time(),
-			),
-			false
-		);
+		update_option( self::AUTO_OFF_OPTION, $record, false );
+	}
+
+	/**
+	 * Fill in a reason on an auto-off record written earlier in this save.
+	 * A manual off has no record, so it stays unrecorded.
+	 *
+	 * @param string $scope  Settings scope.
+	 * @param string $reason Ticket reason.
+	 */
+	private static function note_auto_off_reason( $scope, $reason ) {
+		if ( '' === $reason ) {
+			return;
+		}
+		$existing = get_option( self::AUTO_OFF_OPTION );
+		if ( ! is_array( $existing ) || ! isset( $existing['scope'] ) || $scope !== $existing['scope'] ) {
+			return;
+		}
+		if ( isset( $existing['reason'] ) && '' !== (string) $existing['reason'] ) {
+			return;
+		}
+		$existing['reason'] = $reason;
+		update_option( self::AUTO_OFF_OPTION, $existing, false );
+	}
+
+	/**
+	 * Reason stored with the auto-off record for this key and site, or empty.
+	 *
+	 * @param array $s Plugin settings.
+	 * @return string
+	 */
+	public static function auto_off_reason( array $s ) {
+		$auto_off = get_option( self::AUTO_OFF_OPTION );
+		if ( ! is_array( $auto_off ) || ! isset( $auto_off['scope'] ) || self::scope( $s ) !== $auto_off['scope'] ) {
+			return '';
+		}
+		return isset( $auto_off['reason'] ) ? (string) $auto_off['reason'] : '';
 	}
 
 	/**
@@ -927,9 +1094,12 @@ class AISFG_Cloud {
 	 */
 	private static function remember( array $s, array $d ) {
 		self::sync_activation_from_license( $s, $d );
-		if ( isset( $d['ticket']['state'] ) && self::is_pause_state( $d['ticket']['state'] ) ) {
+		$reason = isset( $d['ticket']['reason'] ) ? (string) $d['ticket']['reason'] : '';
+		if ( self::reason_keeps_cloud_on( $reason ) ) {
+			delete_option( self::STATE_OPTION );
+		} elseif ( isset( $d['ticket']['state'] ) && self::is_pause_state( $d['ticket']['state'] ) ) {
 			self::mark_paused( $s, (string) $d['ticket']['state'] );
-			self::auto_disable( $s, (string) $d['ticket']['state'] );
+			self::auto_disable( $s, (string) $d['ticket']['state'], $reason );
 		} else {
 			delete_option( self::STATE_OPTION );
 		}
@@ -1054,9 +1224,10 @@ class AISFG_Cloud {
 		if ( ! is_array( $d ) || ! isset( $d['decision'] ) || ! in_array( $d['decision'], array( 'pass', 'review', 'block' ), true ) ) {
 			return null;
 		}
-		if ( isset( $d['ai_status'] ) && self::is_pause_state( $d['ai_status'] ) ) {
+		$reason = isset( $d['reason'] ) ? (string) $d['reason'] : '';
+		if ( isset( $d['ai_status'] ) && ! self::reason_keeps_cloud_on( $reason ) && self::is_pause_state( $d['ai_status'] ) ) {
 			self::mark_paused( $s, (string) $d['ai_status'] );
-			self::auto_disable( $s, (string) $d['ai_status'] );
+			self::auto_disable( $s, (string) $d['ai_status'], $reason );
 			delete_transient( self::license_cache_key( $s ) );
 		}
 		$reasons = array();
@@ -1310,9 +1481,16 @@ class AISFG_Cloud {
 			return;
 		}
 
-		$state = is_array( $d ) && isset( $d['ticket']['state'] ) ? (string) $d['ticket']['state'] : '';
+		$ticket = ( is_array( $d ) && isset( $d['ticket'] ) && is_array( $d['ticket'] ) ) ? $d['ticket'] : array();
+		$state  = isset( $ticket['state'] ) ? (string) $ticket['state'] : '';
+		$reason = isset( $ticket['reason'] ) ? (string) $ticket['reason'] : '';
+		if ( self::reason_keeps_cloud_on( $reason ) ) {
+			delete_option( self::AUTO_OFF_OPTION );
+			self::flash( true, self::format_license_summary( $d ) );
+			return;
+		}
 		if ( self::is_pause_state( $state ) ) {
-			self::flash( false, '有効な契約がないため営業メール判定を OFF に戻しました。プラン購入、または製品ページ（' . self::product_page_url() . '）をご確認ください。' );
+			self::flash( false, self::pause_save_message( $ticket ) );
 			return;
 		}
 		if ( in_array( $err_code, $client_errors, true ) ) {
@@ -1339,10 +1517,17 @@ class AISFG_Cloud {
 		}
 		list( $d, $err, $err_code ) = self::license( $s, true );
 		if ( is_array( $d ) ) {
-			$state = isset( $d['ticket']['state'] ) ? (string) $d['ticket']['state'] : '';
+			$ticket = isset( $d['ticket'] ) && is_array( $d['ticket'] ) ? $d['ticket'] : array();
+			$state  = isset( $ticket['state'] ) ? (string) $ticket['state'] : '';
+			$reason = isset( $ticket['reason'] ) ? (string) $ticket['reason'] : '';
+			if ( self::reason_keeps_cloud_on( $reason ) ) {
+				delete_option( self::AUTO_OFF_OPTION );
+				self::flash( true, self::format_license_summary( $d ) );
+				return;
+			}
 			if ( self::is_pause_state( $state ) ) {
-				self::auto_disable( $s, $state );
-				self::flash( false, '有効な契約がないため営業メール判定を OFF に戻しました。プラン購入、または製品ページ（' . self::product_page_url() . '）をご確認ください。' );
+				self::auto_disable( $s, $state, $reason );
+				self::flash( false, self::pause_save_message( $ticket ) );
 				return;
 			}
 			delete_option( self::AUTO_OFF_OPTION );
@@ -1379,6 +1564,22 @@ class AISFG_Cloud {
 	}
 
 	/**
+	 * Flash text when a save sees expired or inactive. Known reasons use the
+	 * prepared sentence. Missing or unknown reasons keep the generic sentence.
+	 *
+	 * @param array $ticket Ticket payload.
+	 * @return string
+	 */
+	private static function pause_save_message( array $ticket ) {
+		$reason = isset( $ticket['reason'] ) ? (string) $ticket['reason'] : '';
+		$text   = self::auto_off_reason_text( $reason );
+		if ( '' !== $text ) {
+			return $text;
+		}
+		return '有効な契約がないため営業メール判定を OFF に戻しました。プラン購入、または製品ページ（' . self::product_page_url() . '）をご確認ください。';
+	}
+
+	/**
 	 * User-facing message for a licenses / activations client error on save.
 	 *
 	 * @param string $err_code Error code.
@@ -1386,7 +1587,7 @@ class AISFG_Cloud {
 	 */
 	private static function enable_error_message( $err_code ) {
 		$messages = array(
-			'invalid_api_key'  => 'API キーが正しくありません。営業メール判定を OFF に戻しました。',
+			'invalid_api_key'  => self::key_error_notice( 'invalid_api_key' ),
 			'domain_mismatch'  => self::DOMAIN_IN_USE_NOTICE,
 			'not_found'        => '契約情報が見つかりませんでした。営業メール判定を OFF に戻しました。',
 			'invalid_request'  => 'リクエストの内容が正しくありません。営業メール判定を OFF に戻しました。',
@@ -1431,7 +1632,7 @@ class AISFG_Cloud {
 			return array( false, self::DOMAIN_IN_USE_NOTICE );
 		}
 		if ( 'invalid_api_key' === $err_code ) {
-			return array( false, 'API キーが正しくありません。営業メール判定を OFF に戻しました。' );
+			return array( false, self::key_error_notice( 'invalid_api_key' ) );
 		}
 		if ( ! is_array( $d ) || empty( $d['site_id'] ) ) {
 			return array(
@@ -1458,6 +1659,20 @@ class AISFG_Cloud {
 			return '';
 		}
 		return wp_date( 'Y年n月j日 H:i', $ts, new DateTimeZone( 'Asia/Tokyo' ) ) . ' JST';
+	}
+
+	/**
+	 * Date only, in JST.
+	 *
+	 * @param int $timestamp Unix timestamp.
+	 * @return string
+	 */
+	public static function format_jst_date( $timestamp ) {
+		$ts = (int) $timestamp;
+		if ( $ts <= 0 ) {
+			return '';
+		}
+		return wp_date( 'Y年m月d日', $ts, new DateTimeZone( 'Asia/Tokyo' ) );
 	}
 
 	/**
@@ -1504,7 +1719,7 @@ class AISFG_Cloud {
 		} else {
 			$ai = ! empty( $d['llm_available'] ) ? 'AI 判定：利用できます' : 'AI 判定：利用できません（辞書ルールのみ）';
 		}
-		$state_label = self::ticket_state_label( $state );
+		$state_label = self::ticket_reason_label( $ticket );
 		$parts       = array(
 			sprintf( 'サイト ID：%s', isset( $d['site_id'] ) ? $d['site_id'] : '' ),
 			sprintf( '固定ドメイン：%s', $bound ? $bound : '（未固定）' ),
@@ -1514,9 +1729,20 @@ class AISFG_Cloud {
 		} else {
 			$parts[] = $state_label;
 		}
-		$parts[] = sprintf( '残り %d 回 / 上限 %d 回', $remain, $limit );
-		$parts[] = sprintf( '有効期限：%s', $end_jst );
+		$parts[]     = sprintf( '残り %d 回 / 上限 %d 回', $remain, $limit );
+		$basis       = isset( $ticket['period_basis'] ) ? (string) $ticket['period_basis'] : '';
+		$basis_label = '';
+		if ( 'fixed' === $basis ) {
+			$basis_label = '（開始日指定）';
+		} elseif ( 'activation' === $basis ) {
+			$basis_label = '（利用開始日）';
+		}
+		$parts[] = sprintf( '有効期限：%s%s', $end_jst, $basis_label );
 		$parts[] = $ai;
+		$notice  = self::ticket_notice( $ticket );
+		if ( '' !== $notice ) {
+			$parts[] = $notice;
+		}
 		$summary = implode( ' ／ ', $parts );
 
 		$next = isset( $ticket['next'] ) && is_array( $ticket['next'] ) ? $ticket['next'] : array();

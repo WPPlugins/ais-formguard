@@ -2,10 +2,10 @@
 /**
  * Plugin Name: AIS FormGuard
  * Description: Easy-setup spam protection for Contact Form 7. Blocks bots, auto-blocks attack sources, and tags sales emails instead of blocking them.
- * Version:     1.0.1
+ * Version:     1.0.2
  * Requires at least: 7.1
  * Requires PHP: 8.1
- * Author:      AIStream Corporation
+ * Author:      AI Stream Co. Ltd.
  * Author URI:  https://www.aistream.co.jp/
  * Plugin URI:  https://www.aistream.co.jp/ais-form-guard/
  * Requires Plugins: contact-form-7
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'AISFG_VERSION', '1.0.1' );
+define( 'AISFG_VERSION', '1.0.2' );
 define( 'AISFG_DIR', plugin_dir_path( __FILE__ ) );
 define( 'AISFG_SLUG', 'ais-formguard' );
 

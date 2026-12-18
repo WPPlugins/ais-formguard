@@ -305,7 +305,7 @@ class AISFG_Admin {
 		if ( in_array( $err_code, array( 'invalid_api_key', 'domain_mismatch' ), true ) ) {
 			set_transient(
 				'aisfg_cloudtest_' . get_current_user_id(),
-				array( false, AISFG_Cloud::KEY_ERROR_NOTICE ),
+				array( false, AISFG_Cloud::key_error_notice( $err_code ) ),
 				600
 			);
 		} elseif ( 'forbidden' === $err_code || ( is_array( $d ) && isset( $d['ticket']['state'] ) && 'unbound' === $d['ticket']['state'] ) ) {
@@ -725,18 +725,21 @@ class AISFG_Admin {
 			list( $lic ) = AISFG_Cloud::license( $s, false );
 			if ( is_array( $lic ) && isset( $lic['ticket'] ) && is_array( $lic['ticket'] ) ) {
 				$ticket  = $lic['ticket'];
-				$state   = isset( $ticket['state'] ) ? (string) $ticket['state'] : '';
 				$remain  = isset( $ticket['remaining'] ) ? (int) $ticket['remaining'] : 0;
 				$end     = isset( $ticket['period_end'] ) ? (int) $ticket['period_end'] : 0;
 				$end_jst = $end > 0 ? AISFG_Cloud::format_jst( $end ) : '—';
 				echo '<p>' . esc_html(
 					sprintf(
 						'営業メール判定：%s／残り %d 回／有効期限 %s',
-						AISFG_Cloud::ticket_state_label( $state ),
+						AISFG_Cloud::ticket_reason_label( $ticket ),
 						$remain,
 						$end_jst
 					)
 				) . '</p>';
+				$notice = AISFG_Cloud::ticket_notice( $ticket );
+				if ( '' !== $notice ) {
+					echo '<p>' . esc_html( $notice ) . '</p>';
+				}
 			}
 			self::postbox_close();
 		}
@@ -1085,11 +1088,14 @@ class AISFG_Admin {
 		}
 		$flash = self::cloud_flash_message();
 		if ( '' !== AISFG_Cloud::key_error_state( $s ) ) {
-			$skip_key_error = self::flash_has_notice( $flash, AISFG_Cloud::KEY_ERROR_NOTICE )
+			$key_notice     = AISFG_Cloud::key_error_notice( AISFG_Cloud::key_error_state( $s ) );
+			$skip_key_error = self::flash_has_notice( $flash, $key_notice )
+				|| self::flash_has_notice( $flash, AISFG_Cloud::KEY_ERROR_NOTICE )
 				|| self::flash_has_notice( $flash, 'API キーが正しくありません' )
+				|| self::flash_has_notice( $flash, '見つかりません' )
 				|| self::flash_has_notice( $flash, AISFG_Cloud::DOMAIN_IN_USE_NOTICE );
 			if ( ! $skip_key_error ) {
-				echo '<div class="chk ng">' . esc_html( AISFG_Cloud::KEY_ERROR_NOTICE ) . '</div>';
+				echo '<div class="chk ng">' . esc_html( $key_notice ) . '</div>';
 			}
 		} elseif ( AISFG_Cloud::unbound( $s ) ) {
 			if ( ! self::flash_has_notice( $flash, AISFG_Cloud::UNBOUND_NOTICE ) && ! self::flash_has_notice( $flash, AISFG_Cloud::CONSENT_REQUIRED_NOTICE ) ) {
@@ -1097,7 +1103,14 @@ class AISFG_Admin {
 			}
 		}
 		if ( $auto_off ) {
-			echo '<div class="chk ng"><b>有効期限切れ（または無効）のため営業メール判定を自動で OFF にしました。</b>';
+			$detail = AISFG_Cloud::auto_off_reason_text( AISFG_Cloud::auto_off_reason( $s ) );
+			echo '<div class="chk ng"><b>';
+			if ( '' !== $detail ) {
+				echo esc_html( $detail );
+			} else {
+				echo '有効期限切れ（または無効）のため営業メール判定を自動で OFF にしました。';
+			}
+			echo '</b>';
 			echo '現在は無料版と同じローカル防御で動作しています。';
 			echo '<p>' . esc_html( '更新後は『営業メール判定を使う』を ON にして保存してください。' ) . '</p>';
 			echo '</div>';
@@ -1239,11 +1252,12 @@ class AISFG_Admin {
 			return;
 		}
 		delete_transient( 'aisfg_cloudtest_' . get_current_user_id() );
+		$mark = ! empty( $res[0] ) ? '✔' : '✖';
+		$text = isset( $res[1] ) ? (string) $res[1] : '';
 		printf(
-			'<div class="chk %s"><b>%s</b> %s</div>',
-			$res[0] ? 'ok' : 'ng',
-			$res[0] ? '✔' : '✖',
-			esc_html( $res[1] )
+			'<div class="chk %1$s">%2$s</div>',
+			! empty( $res[0] ) ? 'ok' : 'ng',
+			esc_html( $mark . ' ' . $text )
 		);
 	}
 
